@@ -205,8 +205,9 @@ separated):
 | Variable                       | Local default                                   | Example on a server                  |
 |--------------------------------|-------------------------------------------------|--------------------------------------|
 | `GEMINI_API_KEY`               | empty (**required**)                            | your key                             |
-| `GEMINI_MODEL`                 | `gemini-3.5-flash`                              | `gemini-3.5-flash`                   |
+| `GEMINI_MODEL`                 | `gemini-3.5-flash-lite`                         | `gemini-3.5-flash-lite`              |
 | `WHISPER_MODEL`                | `base`                                          | `tiny` (faster on weak CPUs)         |
+| `MAX_VIDEO_MINUTES`            | `10`                                            | `10`                                 |
 | `DJANGO_SECRET_KEY`            | development key (insecure)                      | a long random string                 |
 | `DJANGO_DEBUG`                 | `True`                                          | `False`                              |
 | `DJANGO_ALLOWED_HOSTS`         | `127.0.0.1,localhost`                           | `quizly-api.example.com`             |
@@ -298,14 +299,21 @@ Decisions where the documentation leaves room for interpretation:
 - **The quiz is written in the language of the video** (a German video
   gives German questions).
 - **Gemini model:** `gemini-2.5-flash` is no longer available for new API
-  keys, so `gemini-3.5-flash` (free Flash variant) is the default. It can
-  be changed with `GEMINI_MODEL`.
+  keys. The default is `gemini-3.5-flash-lite`, the free and fastest Flash
+  variant (about 3 seconds per quiz; `gemini-3.5-flash` was often
+  overloaded with "503 high demand"). It can be changed with
+  `GEMINI_MODEL`.
+- **Maximum video length:** videos longer than `MAX_VIDEO_MINUTES`
+  (default 10) answer `400` before anything is downloaded, because Whisper
+  needs time on a CPU and the request must finish in time.
 - **yt-dlp version:** the course refers to yt-dlp `2025.07.21`. Older
   yt-dlp versions regularly stop working when YouTube changes its site,
   so a current version is used.
 - **Processing time:** the quiz is created during the request (the
   frontend waits for the finished quiz). Short videos (1–5 minutes) are
-  recommended; a longer video means a longer Whisper run.
+  recommended; a longer video means a longer Whisper run. The live server
+  uses the Whisper model `tiny` to stay below the 100 second limit of the
+  proxy in front of it.
 - **Password rules:** the frontend requires at least 6 characters with
   upper case, lower case and a digit. The backend does not add stricter
   rules, so the frontend validation stays the single source of truth.

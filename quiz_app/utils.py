@@ -89,12 +89,24 @@ def get_download_options(target_dir):
     }
 
 
+def check_video_length(video_info):
+    """Reject videos longer than MAX_VIDEO_MINUTES (Whisper would be slow)."""
+    max_minutes = settings.MAX_VIDEO_MINUTES
+    if (video_info.get('duration') or 0) > max_minutes * 60:
+        raise ValidationError({'url': [
+            f'The video is too long. Please use a video of at most '
+            f'{max_minutes} minutes.'
+        ]})
+
+
 def download_audio(video_url, target_dir):
     """Download the audio track as mp3 into target_dir and return its path."""
     options = get_download_options(target_dir)
     try:
         with yt_dlp.YoutubeDL(options) as downloader:
-            downloader.download([video_url])
+            video_info = downloader.extract_info(video_url, download=False)
+            check_video_length(video_info)
+            downloader.process_ie_result(video_info, download=True)
     except yt_dlp.utils.DownloadError:
         raise ValidationError({'url': ['This video could not be loaded.']})
     return os.path.join(target_dir, 'audio.mp3')

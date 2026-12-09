@@ -173,10 +173,12 @@ CORS_ALLOWED_ORIGINS = env_list(
 CORS_ALLOW_CREDENTIALS = True
 
 
-# Quiz generation: Gemini API key (required) and model choices.
+# Quiz generation: Gemini API key (required), model choices and the
+# longest accepted video (Whisper needs time on weak CPUs).
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '')
-GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash')
+GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite')
 WHISPER_MODEL = os.environ.get('WHISPER_MODEL', 'base')
+MAX_VIDEO_MINUTES = int(os.environ.get('MAX_VIDEO_MINUTES', '10'))
 
 
 # Email

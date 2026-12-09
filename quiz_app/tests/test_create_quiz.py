@@ -102,20 +102,35 @@ class YoutubeUrlTests(SimpleTestCase):
 class PipelineStepTests(SimpleTestCase):
     """The single steps of the pipeline with their libraries mocked."""
 
+    def mock_downloader(self, youtube_dl, duration=60):
+        """Prepare the mocked yt-dlp with a video of the given length."""
+        downloader = youtube_dl.return_value.__enter__.return_value
+        downloader.extract_info.return_value = {'duration': duration}
+        return downloader
+
     @patch('quiz_app.utils.yt_dlp.YoutubeDL')
     def test_download_audio_returns_mp3_path(self, youtube_dl):
         """The mp3 file is expected in the target folder."""
+        downloader = self.mock_downloader(youtube_dl)
         path = utils.download_audio(VIDEO_URL, 'folder')
         self.assertTrue(path.endswith('audio.mp3'))
-        youtube_dl.return_value.__enter__.return_value.download.\
-            assert_called_once_with([VIDEO_URL])
+        downloader.process_ie_result.assert_called_once_with(
+            {'duration': 60}, download=True)
+
+    @patch('quiz_app.utils.yt_dlp.YoutubeDL')
+    def test_too_long_video_is_rejected(self, youtube_dl):
+        """A video longer than the limit is not downloaded."""
+        downloader = self.mock_downloader(youtube_dl, duration=60 * 60)
+        with self.assertRaises(ValidationError):
+            utils.download_audio(VIDEO_URL, 'folder')
+        downloader.process_ie_result.assert_not_called()
 
     @patch('quiz_app.utils.yt_dlp.YoutubeDL')
     def test_download_error_becomes_validation_error(self, youtube_dl):
         """An unavailable video becomes a 400 error for the url field."""
-        downloader = youtube_dl.return_value.__enter__.return_value
-        downloader.download.side_effect = utils.yt_dlp.utils.DownloadError(
-            'unavailable')
+        downloader = self.mock_downloader(youtube_dl)
+        downloader.extract_info.side_effect = (
+            utils.yt_dlp.utils.DownloadError('unavailable'))
         with self.assertRaises(ValidationError):
             utils.download_audio(VIDEO_URL, 'folder')
 
