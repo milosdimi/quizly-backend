@@ -82,7 +82,7 @@ class TokenRefreshView(PublicAPIView):
     def post(self, request):
         """Create a new access token if the refresh cookie is valid."""
         raw_refresh = request.COOKIES.get('refresh_token')
-        if raw_refresh is None:
+        if not raw_refresh:
             raise AuthenticationFailed('Refresh token missing.')
         try:
             access = RefreshToken(raw_refresh).access_token
