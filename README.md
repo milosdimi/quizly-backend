@@ -1,0 +1,366 @@
+# Quizly – Backend
+
+REST API for **Quizly**, an app that turns YouTube videos into quizzes.
+The user sends a YouTube link, the backend downloads the audio,
+transcribes it locally with **Whisper AI** and lets **Gemini Flash** write
+a quiz with 10 questions and 4 answer options each.
+
+This repository contains **only the backend**. The frontend (Vanilla JS)
+is provided separately by the Developer Akademie and talks to this API.
+
+Built with **Django** and **Django REST Framework**, using **JWT
+authentication in HttpOnly cookies**.
+
+---
+
+## Table of contents
+
+- [How a quiz is created](#how-a-quiz-is-created)
+- [Tech stack](#tech-stack)
+- [Requirements](#requirements)
+- [Install FFmpeg](#install-ffmpeg)
+- [Installation](#installation)
+- [Gemini API key](#gemini-api-key)
+- [Run the server](#run-the-server)
+- [Connect the frontend](#connect-the-frontend)
+- [Authentication](#authentication)
+- [API endpoints](#api-endpoints)
+- [Admin panel](#admin-panel)
+- [Special notes](#special-notes)
+- [Run the tests](#run-the-tests)
+- [Project structure](#project-structure)
+
+---
+
+## How a quiz is created
+
+```
+YouTube URL ──► yt-dlp + FFmpeg ──► Whisper AI ──► Gemini Flash ──► database
+               (audio as mp3)     (transcript)    (10 questions)
+```
+
+1. The URL is checked: only YouTube links are accepted.
+2. **yt-dlp** downloads the audio track, **FFmpeg** converts it to mp3
+   (into a temporary folder that is deleted afterwards).
+3. **Whisper** transcribes the audio locally, no external service needed.
+4. **Gemini Flash** gets the transcript and returns the quiz as structured
+   JSON (title, description, 10 questions with 4 options and the answer).
+5. The answer is checked (10 questions, 4 different options, answer is one
+   of them) and saved together with the quiz in one transaction.
+
+## Tech stack
+
+| Package                        | Purpose                                     |
+|--------------------------------|---------------------------------------------|
+| Django                         | Web framework, ORM, admin                   |
+| djangorestframework            | REST API, serializers                       |
+| djangorestframework-simplejwt  | JWT access/refresh tokens and blacklist     |
+| django-cors-headers            | Allows requests (with cookies) from the frontend |
+| python-dotenv                  | Reads settings from a local `.env` file     |
+| yt-dlp                         | Downloads the audio of YouTube videos       |
+| openai-whisper                 | Local speech-to-text (uses PyTorch)         |
+| google-genai                   | Gemini API client                           |
+| coverage                       | Test coverage report                        |
+| pycodestyle                    | PEP 8 check                                 |
+
+Only these packages were installed directly. All other entries in
+[`requirements.txt`](requirements.txt) are their dependencies (mainly
+PyTorch for Whisper), pinned to exact versions so every installation is
+identical.
+
+## Requirements
+
+- Python **3.12** (developed with Python 3.12)
+- Git
+- **FFmpeg, installed globally** (see below) – **required**
+- A free **Gemini API key** (see [Gemini API key](#gemini-api-key))
+
+## Install FFmpeg
+
+> **FFmpeg is required.** Whisper and yt-dlp call the `ffmpeg` program
+> to read and convert audio. Without a global FFmpeg installation no
+> quiz can be created.
+
+Windows (with winget):
+
+```bash
+winget install ffmpeg
+```
+
+macOS (with Homebrew):
+
+```bash
+brew install ffmpeg
+```
+
+Linux (Debian/Ubuntu):
+
+```bash
+sudo apt install ffmpeg
+```
+
+Open a **new** terminal afterwards and check the installation:
+
+```bash
+ffmpeg -version
+```
+
+## Installation
+
+**1. Clone the repository**
+
+```bash
+git clone https://github.com/milosdimi/quizly-backend.git
+```
+
+```bash
+cd quizly-backend
+```
+
+**2. Create a virtual environment**
+
+```bash
+python -m venv env
+```
+
+**3. Activate the virtual environment** (choose your system)
+
+Windows:
+
+```bash
+env\Scripts\activate
+```
+
+macOS / Linux:
+
+```bash
+source env/bin/activate
+```
+
+**4. Install the dependencies** (PyTorch is large, this takes a few minutes)
+
+```bash
+pip install -r requirements.txt
+```
+
+**5. Create the database**
+
+```bash
+python manage.py migrate
+```
+
+**6. Optional: create an admin account for `/admin/`**
+
+```bash
+python manage.py createsuperuser
+```
+
+The SQLite database (`db.sqlite3`) and the `.env` file are **not** part of
+the repository.
+
+## Gemini API key
+
+1. Create a free key at <https://aistudio.google.com/apikey>
+   ("Create API key").
+2. Copy the template file to `.env`:
+
+Windows:
+
+```bash
+copy .env.example .env
+```
+
+macOS / Linux:
+
+```bash
+cp .env.example .env
+```
+
+3. Open `.env` and replace the placeholder with your key:
+
+```
+GEMINI_API_KEY=your-gemini-api-key
+```
+
+The `.env` file is listed in `.gitignore` and is never committed.
+
+## Run the server
+
+```bash
+python manage.py runserver
+```
+
+- API: <http://127.0.0.1:8000/api/>
+- Admin panel: <http://127.0.0.1:8000/admin/>
+
+The first quiz takes a bit longer, because Whisper downloads its model
+once (about 140 MB for `base`).
+
+### Environment variables
+
+Locally only `GEMINI_API_KEY` is needed. All variables can be set in
+`.env` or as real environment variables on a server (lists are comma
+separated):
+
+| Variable                       | Local default                                   | Example on a server                  |
+|--------------------------------|-------------------------------------------------|--------------------------------------|
+| `GEMINI_API_KEY`               | empty (**required**)                            | your key                             |
+| `GEMINI_MODEL`                 | `gemini-3.5-flash`                              | `gemini-3.5-flash`                   |
+| `WHISPER_MODEL`                | `base`                                          | `tiny` (faster on weak CPUs)         |
+| `DJANGO_SECRET_KEY`            | development key (insecure)                      | a long random string                 |
+| `DJANGO_DEBUG`                 | `True`                                          | `False`                              |
+| `DJANGO_ALLOWED_HOSTS`         | `127.0.0.1,localhost`                           | `quizly-api.example.com`             |
+| `DJANGO_CORS_ALLOWED_ORIGINS`  | `http://127.0.0.1:5500,http://localhost:5500`   | `https://quizly.example.com`         |
+| `DJANGO_CSRF_TRUSTED_ORIGINS`  | empty                                           | `https://quizly-api.example.com`     |
+| `JWT_COOKIE_SECURE`            | `False` (local http)                            | `True`                               |
+| `JWT_COOKIE_SAMESITE`          | `Lax`                                           | `None` (frontend on another domain)  |
+
+On a server also run `python manage.py collectstatic` once, so the admin
+panel gets its CSS and JavaScript.
+
+## Connect the frontend
+
+1. Start this backend (see above). The frontend expects the API at
+   `http://127.0.0.1:8000/api/` (see `shared/js/config.js` in the
+   frontend).
+2. Open the **frontend folder itself** in VS Code (it uses absolute paths
+   like `/pages/login.html`) and start it with the Live Server extension.
+3. Open it at **`http://127.0.0.1:5500`**, not `localhost:5500`.
+   For the browser `localhost` and `127.0.0.1` are different sites, so
+   the auth cookies of the API (`127.0.0.1:8000`) would not be sent.
+
+## Authentication
+
+Login works with **username and password**. On success the backend
+creates a JWT **access token** (30 minutes) and a **refresh token**
+(1 day) and sends both as **HttpOnly cookies** (`access_token`,
+`refresh_token`). JavaScript in the browser cannot read them.
+
+- Every protected request is authenticated by the `access_token` cookie
+  (custom `CookieJWTAuthentication`).
+- When the access token has expired, the frontend calls
+  `/api/token/refresh/`, which sets a new `access_token` cookie.
+- On logout the refresh token is put on a **blacklist** and both cookies
+  are deleted. An old refresh token can never be used again.
+
+Postman stores the cookies automatically after the login request,
+no `Authorization` header is needed.
+
+## API endpoints
+
+All URLs start with `/api/`.
+
+### Authentication
+
+| Method | Endpoint           | Description                                    | Auth          |
+|--------|--------------------|------------------------------------------------|---------------|
+| POST   | `register/`        | Create a user (`username`, `email`, `password`, `confirmed_password`) | no |
+| POST   | `login/`           | Log in, sets `access_token` and `refresh_token` cookies | no    |
+| POST   | `logout/`          | Blacklist the refresh token, delete the cookies | yes          |
+| POST   | `token/refresh/`   | New `access_token` cookie from the refresh cookie | refresh cookie |
+
+### Quizzes
+
+| Method | Endpoint           | Description                                    | Auth          |
+|--------|--------------------|------------------------------------------------|---------------|
+| POST   | `quizzes/`         | Create a quiz from `{"url": "<YouTube URL>"}`  | yes           |
+| GET    | `quizzes/`         | All quizzes of the user, with questions        | yes           |
+| GET    | `quizzes/{id}/`    | One quiz with all questions                    | owner         |
+| PATCH  | `quizzes/{id}/`    | Change `title` and/or `description`            | owner         |
+| DELETE | `quizzes/{id}/`    | Delete the quiz and all its questions (204)    | owner         |
+
+Status codes follow the endpoint documentation: `400` invalid data,
+`401` not logged in, `403` quiz of another user, `404` quiz does not
+exist, `500` the quiz could not be generated.
+
+## Admin panel
+
+Under `/admin/` quizzes can be listed, filtered (by date and user),
+searched and edited. The questions of a quiz are edited **inline** on the
+quiz page; single questions also have their own admin page. Blacklisted
+tokens can be seen under *Token Blacklist*.
+
+## Special notes
+
+Decisions where the documentation leaves room for interpretation:
+
+- **Only title and description can be changed.** A PATCH with any other
+  field (e.g. `video_url`) answers `400`, because the questions belong to
+  exactly that video.
+- **YouTube links are normalised.** `youtu.be/…`, `/shorts/…`,
+  `/embed/…` and mobile links are accepted and saved as
+  `https://www.youtube.com/watch?v=<id>`, because the frontend reads the
+  `v=` parameter to embed the video.
+- **A video that cannot be loaded** (private, deleted, wrong id) answers
+  `400` with an error for the `url` field.
+- **AI errors answer `500`** with a clear message. If Gemini does not
+  return exactly 10 questions with 4 different options, nothing is saved.
+- **The quiz is written in the language of the video** (a German video
+  gives German questions).
+- **Gemini model:** `gemini-2.5-flash` is no longer available for new API
+  keys, so `gemini-3.5-flash` (free Flash variant) is the default. It can
+  be changed with `GEMINI_MODEL`.
+- **yt-dlp version:** the course refers to yt-dlp `2025.07.21`. Older
+  yt-dlp versions regularly stop working when YouTube changes its site,
+  so a current version is used.
+- **Processing time:** the quiz is created during the request (the
+  frontend waits for the finished quiz). Short videos (1–5 minutes) are
+  recommended; a longer video means a longer Whisper run.
+- **Password rules:** the frontend requires at least 6 characters with
+  upper case, lower case and a digit. The backend does not add stricter
+  rules, so the frontend validation stays the single source of truth.
+
+## Run the tests
+
+The tests mock yt-dlp, Whisper and Gemini: they run in about one second,
+offline and without a Gemini API key.
+
+```bash
+python manage.py test
+```
+
+With coverage report:
+
+```bash
+coverage run manage.py test
+```
+
+```bash
+coverage report
+```
+
+Current state: **49 tests, 100 % coverage**.
+
+PEP 8 check:
+
+```bash
+pycodestyle --exclude=env,migrations .
+```
+
+## Project structure
+
+```
+quizly-backend/
+├── core/                    # Settings and main URL configuration
+├── auth_app/
+│   ├── api/
+│   │   ├── authentication.py   # JWT from the HttpOnly cookie
+│   │   ├── serializers.py      # Registration, login, user
+│   │   ├── utils.py            # Set / delete auth cookies
+│   │   ├── views.py            # Register, login, logout, refresh
+│   │   └── urls.py
+│   └── tests/                  # Auth tests + shared test helpers
+├── quiz_app/
+│   ├── api/
+│   │   ├── permissions.py      # Only the owner may access a quiz
+│   │   ├── serializers.py      # Quiz, question, create (URL check)
+│   │   ├── views.py            # QuizViewSet
+│   │   └── urls.py
+│   ├── tests/                  # Quiz and pipeline tests (AI mocked)
+│   ├── admin.py                # Quizzes with inline questions
+│   ├── models.py               # Quiz, Question
+│   └── utils.py                # yt-dlp → Whisper → Gemini pipeline
+├── .env.example                # Template for the local .env file
+├── manage.py
+└── requirements.txt
+```
