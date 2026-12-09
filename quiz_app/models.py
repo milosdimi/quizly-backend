@@ -1,3 +1,44 @@
+"""Models of the quiz app: a quiz and its questions."""
+from django.contrib.auth.models import User
 from django.db import models
 
-# Create your models here.
+
+class Quiz(models.Model):
+    """A quiz generated from a YouTube video for one user."""
+
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name='quizzes'
+    )
+    title = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default='')
+    video_url = models.URLField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name_plural = 'quizzes'
+
+    def __str__(self):
+        """Show the quiz by its title."""
+        return self.title
+
+
+class Question(models.Model):
+    """One question of a quiz with four options and the right answer."""
+
+    quiz = models.ForeignKey(
+        Quiz, on_delete=models.CASCADE, related_name='questions'
+    )
+    question_title = models.CharField(max_length=500)
+    question_options = models.JSONField(default=list)
+    answer = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self):
+        """Show the question by its title."""
+        return self.question_title
