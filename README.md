@@ -19,6 +19,7 @@ authentication in HttpOnly cookies**.
 - [Tech stack](#tech-stack)
 - [Requirements](#requirements)
 - [Install FFmpeg](#install-ffmpeg)
+- [Install deno (recommended)](#install-deno-recommended)
 - [Installation](#installation)
 - [Gemini API key](#gemini-api-key)
 - [Run the server](#run-the-server)
@@ -58,6 +59,7 @@ YouTube URL ──► yt-dlp + FFmpeg ──► Whisper AI ──► Gemini Flas
 | django-cors-headers            | Allows requests (with cookies) from the frontend |
 | python-dotenv                  | Reads settings from a local `.env` file     |
 | yt-dlp                         | Downloads the audio of YouTube videos       |
+| yt-dlp-ejs                     | Solves YouTube's JavaScript challenges (with deno) |
 | openai-whisper                 | Local speech-to-text (uses PyTorch)         |
 | google-genai                   | Gemini API client                           |
 | coverage                       | Test coverage report                        |
@@ -73,6 +75,7 @@ identical.
 - Python **3.12** (developed with Python 3.12)
 - Git
 - **FFmpeg, installed globally** (see below) – **required**
+- **deno**, installed globally (see below) – recommended for YouTube
 - A free **Gemini API key** (see [Gemini API key](#gemini-api-key))
 
 ## Install FFmpeg
@@ -103,6 +106,38 @@ Open a **new** terminal afterwards and check the installation:
 
 ```bash
 ffmpeg -version
+```
+
+## Install deno (recommended)
+
+YouTube protects its videos with small JavaScript challenges. yt-dlp
+solves them with a JavaScript runtime (**deno**) and the solver scripts
+from the Python package `yt-dlp-ejs` (already in `requirements.txt`).
+Without deno, yt-dlp prints a warning and falls back to a deprecated way
+that YouTube may stop supporting at any time.
+
+Windows (with winget):
+
+```bash
+winget install DenoLand.Deno
+```
+
+macOS (with Homebrew):
+
+```bash
+brew install deno
+```
+
+Linux (system wide, needs `unzip`):
+
+```bash
+curl -fsSL https://deno.land/install.sh | sudo DENO_INSTALL=/usr/local sh -s -- -y
+```
+
+Open a **new** terminal afterwards and check the installation:
+
+```bash
+deno --version
 ```
 
 ## Installation
