@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 from functools import lru_cache
 
 import whisper
@@ -44,15 +45,10 @@ Rules:
 Transcript:
 {transcript}"""
 
-# Retry once on overload (429/5xx) and never wait longer than 20 seconds
-# per attempt, so the request stays below the 100 s proxy limit.
-GEMINI_HTTP_OPTIONS = types.HttpOptions(
-    timeout=20_000,
-    retry_options=types.HttpRetryOptions(
-        attempts=2, initial_delay=1.0, max_delay=2.0,
-        http_status_codes=[429, 500, 502, 503, 504],
-    ),
-)
+# Limits for one Gemini request (Gemini accepts deadlines from 10 s on).
+# There is no automatic retry: the fallback models are the retry.
+GEMINI_MAX_SECONDS = 25
+GEMINI_MIN_SECONDS = 10
 
 
 class QuestionData(BaseModel):
@@ -143,13 +139,23 @@ def get_gemini_models():
     return [settings.GEMINI_MODEL, *settings.GEMINI_FALLBACK_MODELS]
 
 
-def ask_gemini(transcript, model):
+def get_http_options(seconds):
+    """Gemini request options: deadline in milliseconds, no retries."""
+    return types.HttpOptions(
+        timeout=int(seconds * 1000),
+        retry_options=types.HttpRetryOptions(attempts=1),
+    )
+
+
+def ask_gemini(transcript, model, seconds):
     """Send the transcript to one Gemini model and return the quiz data.
 
-    An answer that cannot be parsed becomes an empty (invalid) quiz.
+    Gemini cancels the request after `seconds`. An answer that cannot be
+    parsed becomes an empty (invalid) quiz.
     """
     client = genai.Client(
-        api_key=settings.GEMINI_API_KEY, http_options=GEMINI_HTTP_OPTIONS
+        api_key=settings.GEMINI_API_KEY,
+        http_options=get_http_options(seconds),
     )
     response = client.models.generate_content(
         model=model,
@@ -178,10 +184,10 @@ def is_overload(error):
     return isinstance(error, errors.ServerError) or error.code == 429
 
 
-def try_gemini_model(transcript, model):
+def try_gemini_model(transcript, model, seconds):
     """Ask one model; log failures and return None if it is unavailable."""
     try:
-        return ask_gemini(transcript, model)
+        return ask_gemini(transcript, model, seconds)
     except errors.APIError as error:
         logger.error('Gemini %s error %s %s: %s',
                      model, error.code, error.status, error.message)
@@ -192,11 +198,23 @@ def try_gemini_model(transcript, model):
     return None
 
 
-def generate_quiz_data(transcript):
-    """Try the Gemini models in order until one writes a usable quiz."""
+def seconds_for_gemini(deadline, model):
+    """Time the next model may use, or None if too little time is left."""
+    seconds_left = deadline - time.monotonic()
+    if seconds_left < GEMINI_MIN_SECONDS:
+        logger.error('No time left to ask Gemini %s.', model)
+        return None
+    return min(seconds_left, GEMINI_MAX_SECONDS)
+
+
+def generate_quiz_data(transcript, deadline):
+    """Try the Gemini models until one writes a usable quiz in time."""
     answered = False
     for model in get_gemini_models():
-        quiz_data = try_gemini_model(transcript, model)
+        seconds = seconds_for_gemini(deadline, model)
+        if seconds is None:
+            break
+        quiz_data = try_gemini_model(transcript, model, seconds)
         if is_valid_quiz(quiz_data):
             return quiz_data
         if quiz_data is not None:
@@ -221,9 +239,14 @@ def save_quiz(user, video_url, quiz_data):
 
 
 def create_quiz_from_video(user, video_url):
-    """Run the whole pipeline: audio, transcript, quiz, database."""
+    """Run the whole pipeline: audio, transcript, quiz, database.
+
+    Everything has to finish within QUIZ_TIME_LIMIT_SECONDS, because the
+    proxy in front of the server closes longer requests.
+    """
+    deadline = time.monotonic() + settings.QUIZ_TIME_LIMIT_SECONDS
     with tempfile.TemporaryDirectory() as target_dir:
         audio_path = download_audio(video_url, target_dir)
         transcript = transcribe_audio(audio_path)
-    quiz_data = generate_quiz_data(transcript)
+    quiz_data = generate_quiz_data(transcript, deadline)
     return save_quiz(user, video_url, quiz_data)

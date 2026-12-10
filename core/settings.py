@@ -182,6 +182,9 @@ GEMINI_FALLBACK_MODELS = env_list(
 )
 WHISPER_MODEL = os.environ.get('WHISPER_MODEL', 'base')
 MAX_VIDEO_MINUTES = int(os.environ.get('MAX_VIDEO_MINUTES', '10'))
+# The whole quiz creation must end before the proxy timeout (Cloudflare
+# closes requests after 100 seconds).
+QUIZ_TIME_LIMIT_SECONDS = int(os.environ.get('QUIZ_TIME_LIMIT_SECONDS', '90'))
 
 
 # Logging: errors of the quiz pipeline and every 5xx response are written

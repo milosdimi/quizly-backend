@@ -260,7 +260,8 @@ separated):
 | `GEMINI_MODEL`                 | `gemini-3.5-flash-lite`                         | `gemini-3.5-flash-lite`              |
 | `GEMINI_FALLBACK_MODELS`       | `gemini-3.5-flash,gemini-3.1-flash-lite`        | same                                 |
 | `WHISPER_MODEL`                | `base`                                          | `tiny` (faster on weak CPUs)         |
-| `MAX_VIDEO_MINUTES`            | `10`                                            | `10`                                 |
+| `MAX_VIDEO_MINUTES`            | `10`                                            | `5` (small CPU)                      |
+| `QUIZ_TIME_LIMIT_SECONDS`      | `90`                                            | `90`                                 |
 | `DJANGO_SECRET_KEY`            | development key (insecure)                      | a long random string                 |
 | `DJANGO_DEBUG`                 | `True`                                          | `False`                              |
 | `DJANGO_ALLOWED_HOSTS`         | `127.0.0.1,localhost`                           | `quizly-api.example.com`             |
@@ -333,7 +334,7 @@ exist. Errors of the AI service get their own codes, see
 | Situation                                                  | Status | `detail` code / message                 |
 |------------------------------------------------------------|--------|-----------------------------------------|
 | Video not available, too long or without spoken words      | `400`  | error for the `url` field               |
-| Gemini overloaded (`503`), quota used up (`429`) or not reachable – for **all** configured models | `503`  | `ai_service_unavailable` |
+| Gemini overloaded (`503`), quota used up (`429`), not reachable or too slow – for **all** configured models, or no time left | `503`  | `ai_service_unavailable` |
 | Gemini answered, but no model returned a usable quiz       | `502`  | `invalid_ai_response`                   |
 | Gemini rejected the request (e.g. invalid API key)         | `500`  | `ai_request_rejected` (server configuration problem) |
 
@@ -341,9 +342,12 @@ exist. Errors of the AI service get their own codes, see
   time ("503 high demand"). The backend first asks `GEMINI_MODEL`; if that
   model is overloaded, unreachable or returns an unusable quiz, it
   automatically tries the models in `GEMINI_FALLBACK_MODELS`.
-- **Short retry:** every request to Gemini is retried once after a 429 or
-  5xx and times out after 20 seconds, so the whole request stays below the
-  100 second limit of the proxy.
+- **Time limit:** the whole quiz creation has to finish within
+  `QUIZ_TIME_LIMIT_SECONDS` (default 90), below the 100 second limit of
+  the proxy in front of the live server. Each Gemini model gets only the
+  remaining time (at most 25 seconds; Gemini accepts deadlines from 10
+  seconds on). If too little time is left for the next model, the API
+  answers `503` right away instead of running into a gateway timeout.
 - **Logging:** every Gemini error (model, status code, Gemini's message),
   every failed download and every `5xx` response is logged. On the live
   server the log is written to the Gunicorn error log.
@@ -413,7 +417,7 @@ coverage run manage.py test
 coverage report
 ```
 
-Current state: **56 tests, 100 % coverage**.
+Current state: **59 tests, 100 % coverage**.
 
 PEP 8 check:
 

@@ -1,8 +1,9 @@
 """Tests for creating a quiz; yt-dlp, Whisper and Gemini are mocked."""
+import time
 from unittest.mock import MagicMock, patch
 
 from django.conf import settings
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
@@ -130,6 +131,16 @@ class CreateQuizTests(BaseAPITestCase):
                          status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertIn('could not be reached', logs[0])
 
+    @override_settings(QUIZ_TIME_LIMIT_SECONDS=5)
+    @patch('quiz_app.utils.ask_gemini', return_value=make_quiz_data())
+    def test_no_time_left_answers_503(self, ask_gemini, *mocks):
+        """Without enough time left Gemini is not asked at all."""
+        response, logs = self.post_with_server_error()
+        self.assertEqual(response.status_code,
+                         status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertIn('No time left', logs[0])
+        ask_gemini.assert_not_called()
+
     @patch('quiz_app.utils.ask_gemini', return_value=make_quiz_data(9))
     def test_incomplete_quiz_answers_502(self, *mocks):
         """If no model writes exactly 10 questions the answer is 502."""
@@ -222,18 +233,36 @@ class PipelineStepTests(SimpleTestCase):
         quiz_data = make_quiz_data()
         generate = client.return_value.models.generate_content
         generate.return_value = MagicMock(parsed=quiz_data)
-        self.assertEqual(utils.ask_gemini('Transcript', 'model'), quiz_data)
+        self.assertEqual(
+            utils.ask_gemini('Transcript', 'model', 15), quiz_data)
         self.assertIn('Transcript', generate.call_args.kwargs['contents'])
-        self.assertEqual(client.call_args.kwargs['http_options'],
-                         utils.GEMINI_HTTP_OPTIONS)
+        options = client.call_args.kwargs['http_options']
+        self.assertEqual(options.timeout, 15_000)
+        self.assertEqual(options.retry_options.attempts, 1)
 
     @patch('quiz_app.utils.genai.Client')
     def test_unparsable_answer_becomes_invalid_quiz(self, client):
         """A Gemini answer that cannot be parsed counts as invalid."""
         generate = client.return_value.models.generate_content
         generate.return_value = MagicMock(parsed=None)
-        quiz_data = utils.ask_gemini('Transcript', 'model')
+        quiz_data = utils.ask_gemini('Transcript', 'model', 15)
         self.assertFalse(utils.is_valid_quiz(quiz_data))
+
+
+class GeminiTimeBudgetTests(SimpleTestCase):
+    """seconds_for_gemini() shares the time left between the models."""
+
+    def test_time_per_model_is_capped(self):
+        """With plenty of time a model gets at most GEMINI_MAX_SECONDS."""
+        deadline = time.monotonic() + 80
+        seconds = utils.seconds_for_gemini(deadline, 'model')
+        self.assertEqual(seconds, utils.GEMINI_MAX_SECONDS)
+
+    def test_model_gets_only_the_time_left(self):
+        """Near the deadline a model only gets the remaining seconds."""
+        deadline = time.monotonic() + 15
+        seconds = utils.seconds_for_gemini(deadline, 'model')
+        self.assertTrue(10 <= seconds <= 15)
 
 
 class QuizValidationTests(SimpleTestCase):
