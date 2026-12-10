@@ -4,6 +4,7 @@ Pipeline: download the audio with yt-dlp (FFmpeg converts it to mp3),
 transcribe it locally with Whisper, let Gemini Flash write the quiz and
 save quiz and questions in the database.
 """
+import logging
 import os
 import re
 import tempfile
@@ -14,11 +15,15 @@ import yt_dlp
 from django.conf import settings
 from django.db import transaction
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel
-from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.exceptions import ValidationError
 
+from .exceptions import AIRequestRejected, AIServiceUnavailable
+from .exceptions import InvalidAIResponse
 from .models import Question, Quiz
+
+logger = logging.getLogger(__name__)
 
 YOUTUBE_ID_PATTERN = re.compile(
     r'^https?://(?:www\.|m\.)?'
@@ -39,6 +44,16 @@ Rules:
 Transcript:
 {transcript}"""
 
+# Retry once on overload (429/5xx) and never wait longer than 20 seconds
+# per attempt, so the request stays below the 100 s proxy limit.
+GEMINI_HTTP_OPTIONS = types.HttpOptions(
+    timeout=20_000,
+    retry_options=types.HttpRetryOptions(
+        attempts=2, initial_delay=1.0, max_delay=2.0,
+        http_status_codes=[429, 500, 502, 503, 504],
+    ),
+)
+
 
 class QuestionData(BaseModel):
     """Structure of one question that Gemini has to return."""
@@ -54,14 +69,6 @@ class QuizData(BaseModel):
     title: str
     description: str
     questions: list[QuestionData]
-
-
-class QuizGenerationError(APIException):
-    """Raised when the AI could not create a usable quiz."""
-
-    status_code = 500
-    default_detail = 'The quiz could not be generated. Please try again.'
-    default_code = 'quiz_generation_failed'
 
 
 def get_youtube_video_id(url):
@@ -107,7 +114,8 @@ def download_audio(video_url, target_dir):
             video_info = downloader.extract_info(video_url, download=False)
             check_video_length(video_info)
             downloader.process_ie_result(video_info, download=True)
-    except yt_dlp.utils.DownloadError:
+    except yt_dlp.utils.DownloadError as error:
+        logger.warning('Download of %s failed: %s', video_url, error)
         raise ValidationError({'url': ['This video could not be loaded.']})
     return os.path.join(target_dir, 'audio.mp3')
 
@@ -122,21 +130,36 @@ def transcribe_audio(audio_path):
     """Turn the audio file into text with the local Whisper model."""
     model = load_whisper_model(settings.WHISPER_MODEL)
     result = model.transcribe(audio_path, fp16=False)
-    return result['text'].strip()
+    transcript = result['text'].strip()
+    if not transcript:
+        raise ValidationError({'url': [
+            'No spoken words were found in this video.'
+        ]})
+    return transcript
 
 
-def ask_gemini(transcript):
-    """Send the transcript to Gemini and return the parsed quiz data."""
-    client = genai.Client(api_key=settings.GEMINI_API_KEY)
+def get_gemini_models():
+    """The main model first, then the fallbacks for overloaded times."""
+    return [settings.GEMINI_MODEL, *settings.GEMINI_FALLBACK_MODELS]
+
+
+def ask_gemini(transcript, model):
+    """Send the transcript to one Gemini model and return the quiz data.
+
+    An answer that cannot be parsed becomes an empty (invalid) quiz.
+    """
+    client = genai.Client(
+        api_key=settings.GEMINI_API_KEY, http_options=GEMINI_HTTP_OPTIONS
+    )
     response = client.models.generate_content(
-        model=settings.GEMINI_MODEL,
+        model=model,
         contents=QUIZ_PROMPT.format(transcript=transcript),
         config=types.GenerateContentConfig(
             response_mime_type='application/json',
             response_schema=QuizData,
         ),
     )
-    return response.parsed
+    return response.parsed or QuizData(title='', description='', questions=[])
 
 
 def is_valid_quiz(quiz_data):
@@ -150,15 +173,37 @@ def is_valid_quiz(quiz_data):
     )
 
 
-def generate_quiz_data(transcript):
-    """Let Gemini write the quiz and make sure it has the right shape."""
+def is_overload(error):
+    """True for errors that may pass: 5xx (e.g. 503) or 429 (quota)."""
+    return isinstance(error, errors.ServerError) or error.code == 429
+
+
+def try_gemini_model(transcript, model):
+    """Ask one model; log failures and return None if it is unavailable."""
     try:
-        quiz_data = ask_gemini(transcript)
+        return ask_gemini(transcript, model)
+    except errors.APIError as error:
+        logger.error('Gemini %s error %s %s: %s',
+                     model, error.code, error.status, error.message)
+        if not is_overload(error):
+            raise AIRequestRejected()
     except Exception:
-        raise QuizGenerationError()
-    if not is_valid_quiz(quiz_data):
-        raise QuizGenerationError()
-    return quiz_data
+        logger.exception('Gemini %s could not be reached.', model)
+    return None
+
+
+def generate_quiz_data(transcript):
+    """Try the Gemini models in order until one writes a usable quiz."""
+    answered = False
+    for model in get_gemini_models():
+        quiz_data = try_gemini_model(transcript, model)
+        if is_valid_quiz(quiz_data):
+            return quiz_data
+        if quiz_data is not None:
+            answered = True
+            logger.error('Gemini %s returned an unusable quiz: %r',
+                         model, quiz_data)
+    raise InvalidAIResponse() if answered else AIServiceUnavailable()
 
 
 @transaction.atomic

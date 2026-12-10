@@ -258,6 +258,7 @@ separated):
 |--------------------------------|-------------------------------------------------|--------------------------------------|
 | `GEMINI_API_KEY`               | empty (**required**)                            | your key                             |
 | `GEMINI_MODEL`                 | `gemini-3.5-flash-lite`                         | `gemini-3.5-flash-lite`              |
+| `GEMINI_FALLBACK_MODELS`       | `gemini-3.5-flash,gemini-3.1-flash-lite`        | same                                 |
 | `WHISPER_MODEL`                | `base`                                          | `tiny` (faster on weak CPUs)         |
 | `MAX_VIDEO_MINUTES`            | `10`                                            | `10`                                 |
 | `DJANGO_SECRET_KEY`            | development key (insecure)                      | a long random string                 |
@@ -324,7 +325,28 @@ All URLs start with `/api/`.
 
 Status codes follow the endpoint documentation: `400` invalid data,
 `401` not logged in, `403` quiz of another user, `404` quiz does not
-exist, `500` the quiz could not be generated.
+exist. Errors of the AI service get their own codes, see
+[Error handling of the AI service](#error-handling-of-the-ai-service).
+
+### Error handling of the AI service
+
+| Situation                                                  | Status | `detail` code / message                 |
+|------------------------------------------------------------|--------|-----------------------------------------|
+| Video not available, too long or without spoken words      | `400`  | error for the `url` field               |
+| Gemini overloaded (`503`), quota used up (`429`) or not reachable – for **all** configured models | `503`  | `ai_service_unavailable` |
+| Gemini answered, but no model returned a usable quiz       | `502`  | `invalid_ai_response`                   |
+| Gemini rejected the request (e.g. invalid API key)         | `500`  | `ai_request_rejected` (server configuration problem) |
+
+- **Fallback models:** Gemini's free models are overloaded from time to
+  time ("503 high demand"). The backend first asks `GEMINI_MODEL`; if that
+  model is overloaded, unreachable or returns an unusable quiz, it
+  automatically tries the models in `GEMINI_FALLBACK_MODELS`.
+- **Short retry:** every request to Gemini is retried once after a 429 or
+  5xx and times out after 20 seconds, so the whole request stays below the
+  100 second limit of the proxy.
+- **Logging:** every Gemini error (model, status code, Gemini's message),
+  every failed download and every `5xx` response is logged. On the live
+  server the log is written to the Gunicorn error log.
 
 ## Admin panel
 
@@ -346,15 +368,17 @@ Decisions where the documentation leaves room for interpretation:
   `v=` parameter to embed the video.
 - **A video that cannot be loaded** (private, deleted, wrong id) answers
   `400` with an error for the `url` field.
-- **AI errors answer `500`** with a clear message. If Gemini does not
-  return exactly 10 questions with 4 different options, nothing is saved.
+- **AI errors** answer `503`, `502` or `500` (see
+  [Error handling of the AI service](#error-handling-of-the-ai-service)).
+  If Gemini does not return exactly 10 questions with 4 different options,
+  nothing is saved.
 - **The quiz is written in the language of the video** (a German video
   gives German questions).
 - **Gemini model:** `gemini-2.5-flash` is no longer available for new API
   keys. The default is `gemini-3.5-flash-lite`, the free and fastest Flash
-  variant (about 3 seconds per quiz; `gemini-3.5-flash` was often
-  overloaded with "503 high demand"). It can be changed with
-  `GEMINI_MODEL`.
+  variant (about 3 seconds per quiz). It can be changed with
+  `GEMINI_MODEL`; overloaded times are covered by
+  `GEMINI_FALLBACK_MODELS`.
 - **Maximum video length:** videos longer than `MAX_VIDEO_MINUTES`
   (default 10) answer `400` before anything is downloaded, because Whisper
   needs time on a CPU and the request must finish in time.
@@ -389,7 +413,7 @@ coverage run manage.py test
 coverage report
 ```
 
-Current state: **49 tests, 100 % coverage**.
+Current state: **56 tests, 100 % coverage**.
 
 PEP 8 check:
 
@@ -418,6 +442,7 @@ quizly-backend/
 │   │   └── urls.py
 │   ├── tests/                  # Quiz and pipeline tests (AI mocked)
 │   ├── admin.py                # Quizzes with inline questions
+│   ├── exceptions.py           # 503 / 502 / 500 errors of the AI service
 │   ├── models.py               # Quiz, Question
 │   └── utils.py                # yt-dlp → Whisper → Gemini pipeline
 ├── .env.example                # Template for the local .env file

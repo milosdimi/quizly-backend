@@ -177,8 +177,37 @@ CORS_ALLOW_CREDENTIALS = True
 # longest accepted video (Whisper needs time on weak CPUs).
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '')
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite')
+GEMINI_FALLBACK_MODELS = env_list(
+    'GEMINI_FALLBACK_MODELS', 'gemini-3.5-flash,gemini-3.1-flash-lite'
+)
 WHISPER_MODEL = os.environ.get('WHISPER_MODEL', 'base')
 MAX_VIDEO_MINUTES = int(os.environ.get('MAX_VIDEO_MINUTES', '10'))
+
+
+# Logging: errors of the quiz pipeline and every 5xx response are written
+# to the console (on the server: the Gunicorn error log).
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'simple': {
+            'format': '{asctime} {levelname} {name}: {message}',
+            'style': '{',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'simple',
+        },
+    },
+    'loggers': {
+        'quiz_app': {'handlers': ['console'], 'level': 'INFO'},
+        'django.request': {
+            'handlers': ['console'], 'level': 'ERROR', 'propagate': False,
+        },
+    },
+}
 
 
 # Email
