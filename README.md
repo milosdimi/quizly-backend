@@ -11,10 +11,27 @@ is provided separately by the Developer Akademie and talks to this API.
 Built with **Django** and **Django REST Framework**, using **JWT
 authentication in HttpOnly cookies**.
 
+## Live demo
+
+| Part      | URL                                       | Hosting                                  |
+|-----------|-------------------------------------------|------------------------------------------|
+| Frontend  | <https://quizly.dimit.cc>                 | Namecheap                                |
+| API       | <https://quizly-api.join-dimit.cc/api/>   | own Ubuntu server (Nginx + Gunicorn) via Cloudflare Tunnel |
+
+Register your own account and create a quiz from a YouTube video of at
+most **5 minutes** (the live server transcribes on a small CPU). The live
+API uses its own database, separate from any local installation.
+
+Frontend and API run on different domains, so the auth cookies are sent
+as `Secure; SameSite=None` cookies. The live demo is tested with Chrome and Firefox. Browsers that
+block third-party cookies (for example Safari with its default settings
+or Chrome in incognito mode) may not keep the login on the live demo.
+
 ---
 
 ## Table of contents
 
+- [Live demo](#live-demo)
 - [How a quiz is created](#how-a-quiz-is-created)
 - [Tech stack](#tech-stack)
 - [Requirements](#requirements)
