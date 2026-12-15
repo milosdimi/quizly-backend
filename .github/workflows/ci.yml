@@ -1,0 +1,42 @@
+# Runs the test suite and the PEP 8 check on every push and pull request.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      # Whisper needs PyTorch. The CPU build is much smaller than the
+      # default CUDA build, and the tests mock Whisper anyway.
+      - name: Install PyTorch (CPU build)
+        run: pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: PEP 8 check
+        run: pycodestyle --exclude=env,migrations .
+
+      - name: Run tests with coverage
+        run: |
+          coverage run manage.py test
+          coverage report --fail-under=100

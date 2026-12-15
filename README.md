@@ -1,5 +1,7 @@
 # Quizly – Backend
 
+[![Tests](https://github.com/milosdimi/quizly-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/milosdimi/quizly-backend/actions/workflows/ci.yml)
+
 REST API for **Quizly**, an app that turns YouTube videos into quizzes.
 The user sends a YouTube link, the backend downloads the audio,
 transcribes it locally with **Whisper AI** and lets **Gemini Flash** write
@@ -425,10 +427,15 @@ PEP 8 check:
 pycodestyle --exclude=env,migrations .
 ```
 
+GitHub Actions runs the PEP 8 check and the tests (with at least
+100 % coverage) on every push and pull request
+(`.github/workflows/ci.yml`).
+
 ## Project structure
 
 ```
 quizly-backend/
+├── .github/workflows/ci.yml # Tests on GitHub Actions
 ├── core/                    # Settings and main URL configuration
 ├── auth_app/
 │   ├── api/
