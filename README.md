@@ -429,13 +429,16 @@ pycodestyle --exclude=env,migrations .
 
 GitHub Actions runs the PEP 8 check and the tests (with at least
 100 % coverage) on every push and pull request
-(`.github/workflows/ci.yml`).
+(`.github/workflows/ci.yml`). After a push to `main` with green tests,
+the live server is updated automatically: a signed request to a small
+webhook on the server pulls the code, runs the migrations and restarts
+Gunicorn.
 
 ## Project structure
 
 ```
 quizly-backend/
-├── .github/workflows/ci.yml # Tests on GitHub Actions
+├── .github/workflows/ci.yml # Tests + auto-deploy (GitHub Actions)
 ├── core/                    # Settings and main URL configuration
 ├── auth_app/
 │   ├── api/

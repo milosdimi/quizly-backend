@@ -1,4 +1,5 @@
 # Runs the test suite and the PEP 8 check on every push and pull request.
+# A push to main with green tests is deployed to the server afterwards.
 name: Tests
 
 on:
@@ -40,3 +41,24 @@ jobs:
         run: |
           coverage run manage.py test
           coverage report --fail-under=100
+
+  # Only after green tests on main: ask the server to pull and restart.
+  # The request is signed with DEPLOY_SECRET (HMAC-SHA256 of a timestamp).
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+
+    steps:
+      - name: Trigger deploy on the server
+        env:
+          DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
+          DEPLOY_URL: https://deploy-quizly.join-dimit.cc/hooks/quizly
+        run: |
+          body=$(date +%s)
+          signature=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$DEPLOY_SECRET" | sed 's/^.* //')
+          curl --fail-with-body --silent --show-error --max-time 300 \
+            -X POST -H "X-Signature-256: sha256=$signature" --data "$body" "$DEPLOY_URL"
